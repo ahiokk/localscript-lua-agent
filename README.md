@@ -1,117 +1,47 @@
 # LocalScript
 
-<p align="center">
-  <img src="assets/project-banner.svg" alt="LocalScript project banner" width="100%">
-</p>
+[Read in Russian](README_RU.md)
 
-ML-проект, выполненный в рамках хакатона **МТС True Tech Hack 2026** в треке **LocalScript: локальная агентская система для генерации Lua-кода (платформа MWS Octapi)**.
+![LocalScript at MTS True Tech Hack 2026](assets/project-banner-en.svg)
 
-Официальная страница хакатона: [True Tech Hack 2026](https://truetecharena.ru/contests/true-tech-hack2026#overview)
+Our team built a local Lua coding agent for MWS Octapi at [MTS True Tech Hack 2026](https://truetecharena.ru/contests/true-tech-hack2026#overview). I built the FastAPI service. It accepts a request in English or Russian, generates or edits Lua, checks the output and gives the model another attempt if a check fails.
 
-В проекте реализована автономная локальная агентская система, которая принимает задачу на русском или английском языке, определяет сценарий работы, подбирает релевантные примеры, генерирует Lua-код через локальную LLM и валидирует результат без отправки данных во внешние AI-сервисы.
+## From request to script
 
-## Что сделано
+1. `POST /analyze` determines whether to generate a new script or modify an existing one. It identifies the output format and flags missing details.
+2. `POST /generate` retrieves relevant examples from a local collection and sends the task to Ollama.
+3. The validator checks the output format, Octapi rules and Lua syntax with `luac`. If a check fails, the model receives the error and tries to fix the output.
+4. `POST /validate` also accepts an existing result for a separate check.
 
-- реализован `FastAPI`-сервис с маршрутами `/analyze`, `/generate`, `/validate`, `/health`;
-- добавлен слой анализа задачи, который определяет режим `generate` или `modify`, формат ответа и необходимость уточнения;
-- собран локальный retrieval по базе примеров из `data/few_shot_examples.json`;
-- реализована валидация артефакта по формату ответа, доменным правилам и синтаксису Lua через `luac`;
-- добавлен цикл автоматического исправления: при ошибках генерации система повторно исправляет ответ по диагностике валидатора;
-- подготовлен полностью локальный запуск через `Docker Compose` c `Ollama` и моделью `qwen2.5-coder:7b`;
-- добавлен скрипт регрессионной проверки для публичных и синтетических кейсов.
+For example, the code in [my profile](https://github.com/ahiokk) is missing the `end` that closes an `if` block. The animation shows one repair. A successful syntax check alone cannot tell us whether the script solved the task.
 
-## Pipeline
+## Run locally
 
-Пайплайн обработки запроса:
-
-`analyze -> clarify_or_generate -> validate -> repair -> return`
-
-Что происходит внутри:
-
-1. Анализируется задача, доступный контекст и ожидаемый формат результата.
-2. При необходимости система просит уточнение или переключается в режим модификации существующего кода.
-3. Для генерации подбираются релевантные примеры из локальной базы.
-4. Код генерируется через локальный `Ollama`.
-5. Результат проверяется валидатором и синтаксическим разбором через `luac`.
-6. Если обнаружены ошибки, агент запускает цикл исправления и возвращает исправленный артефакт.
-
-## Архитектура репозитория
-
-- `app/main.py` - HTTP API и контракт запросов;
-- `app/llm.py` - анализ задачи, выбор режима, генерация, запрос уточнения и цикл исправления;
-- `app/retrieval.py` - локальный retrieval и подбор примеров;
-- `app/validator.py` - форматная, доменная и синтаксическая валидация;
-- `data/few_shot_examples.json` - база локальных примеров для retrieval;
-- `data/localscript-openapi.yaml` - базовый контракт организаторов;
-- `scripts/run_public_regression.py` - прогон регрессионных кейсов;
-- `eval/` - публичные и синтетические наборы кейсов.
-
-## Стек
-
-- Python
-- FastAPI
-- Ollama
-- qwen2.5-coder:7b
-- Docker Compose
-- Lua 5.4 / `luac`
-
-## Модель и параметры
-
-По умолчанию используется:
-
-- `LOCALSCRIPT_MODEL=qwen2.5-coder:7b`
-
-Параметры инференса:
-
-- `num_ctx=4096`
-- `num_predict=256`
-- `temperature=0`
-- `seed=42`
-- `OLLAMA_NUM_PARALLEL=1`
-
-Эти параметры задаются через `docker-compose.yml` и `app/llm.py`.
-
-## Быстрый запуск
-
-Требования:
-
-- Docker Desktop или Docker Engine + Compose
-- локальная среда, в которой доступен запуск `Ollama`
-- GPU для сценария, близкого к проверке организаторов
-
-Запуск:
+Use Docker Desktop or Docker Engine with Compose. To approximate the hackathon environment, run Ollama with GPU support.
 
 ```bash
 docker compose up --build
 ```
 
-Что происходит при старте:
+Compose starts `ollama`. The `ollama-init` container downloads `qwen2.5-coder:7b` before the application starts. Add `-d` to run the stack in the background.
 
-1. Поднимается контейнер `ollama`.
-2. Контейнер `ollama-init` подтягивает модель `qwen2.5-coder:7b`.
-3. После этого стартует приложение `app`.
+The initial model download needs a network connection. Inference, example retrieval and syntax checks run locally. The agent does not send prompts or code to an external AI API.
 
-Запуск в фоне:
+## Try the API
 
-```bash
-docker compose up --build -d
-```
-
-## Проверка после запуска
-
-Проверка health-endpoint:
+Use a shell that supports the quoting in these examples.
 
 ```bash
 curl http://localhost:8080/health
 ```
 
-Пример анализа задачи:
+Analyze a request with an array of email addresses in the workflow context.
 
 ```bash
 curl -X POST http://localhost:8080/analyze \
   -H "Content-Type: application/json" \
   -d '{
-    "prompt": "Из полученного списка email получи последний.",
+    "prompt": "Return the last email address in the list.",
     "context": {
       "wf": {
         "vars": {
@@ -122,13 +52,13 @@ curl -X POST http://localhost:8080/analyze \
   }'
 ```
 
-Пример генерации:
+Generate a plain Lua script for the same request.
 
 ```bash
 curl -X POST http://localhost:8080/generate \
   -H "Content-Type: application/json" \
   -d '{
-    "prompt": "Из полученного списка email получи последний.",
+    "prompt": "Return the last email address in the list.",
     "context": {
       "wf": {
         "vars": {
@@ -140,65 +70,69 @@ curl -X POST http://localhost:8080/generate \
   }'
 ```
 
-Пример модификации существующего кода:
+Modify an existing JSON object with embedded Lua.
 
 ```bash
 curl -X POST http://localhost:8080/generate \
   -H "Content-Type: application/json" \
   -d '{
-    "prompt": "Доработай код и добавь поле squared.",
+    "prompt": "Update the code to add a squared field.",
     "existing_code": "{\"num\":\"lua{return tonumber('\''5'\'')}lua\"}",
     "target_output_format": "json_with_lua_fields"
   }'
 ```
 
-Пример валидации:
+Submit a candidate output for validation.
 
 ```bash
 curl -X POST http://localhost:8080/validate \
   -H "Content-Type: application/json" \
   -d '{
-    "prompt": "Отфильтруй элементы из массива, чтобы включить только те, у которых есть значения в полях Discount или Markdown.",
+    "prompt": "Keep only array elements with a value in the Discount or Markdown field.",
     "output": "local result = _utils.array.new() return result",
     "expected_output_format": "raw_lua"
   }'
 ```
 
-## Regression
+## Regression tests
 
-Публичная выборка:
+Run the public cases first.
 
 ```bash
 docker compose exec app python scripts/run_public_regression.py
 ```
 
-Синтетические кейсы:
+Run the second set of synthetic cases with a longer request timeout.
 
 ```bash
 docker compose exec app python scripts/run_public_regression.py --cases eval/synthetic_cases_v2.json --request-timeout-seconds 420
 ```
 
-## Локальность и безопасность
+## Model configuration
 
-- внешние AI API не используются;
-- генерация выполняется только через локальный `Ollama`;
-- retrieval работает только по локальной базе примеров;
-- данные и код не отправляются во внешние сервисы;
-- синтаксическая проверка выполняется локально через `luac`.
+The defaults are in [docker-compose.yml](docker-compose.yml) and [app/llm.py](app/llm.py).
 
-## Что показывает проект
+| Setting | Default |
+| --- | --- |
+| `LOCALSCRIPT_MODEL` | `qwen2.5-coder:7b` |
+| `num_ctx` | 4096 |
+| `num_predict` | 256 |
+| `temperature` | 0 |
+| `seed` | 42 |
+| `OLLAMA_NUM_PARALLEL` | 1 |
 
-Этот репозиторий демонстрирует навыки:
+## Code map
 
-- сборки локального LLM-приложения без внешних AI API;
-- проектирования агентного пайплайна вокруг модели, а не только одного prompt;
-- построения retrieval + validation + repair flow;
-- упаковки сервиса в `Docker Compose`;
-- разработки прикладного API для генерации и проверки кода.
+| Path | Responsibility |
+| --- | --- |
+| [app/main.py](app/main.py) | FastAPI routes and request schemas |
+| [app/llm.py](app/llm.py) | Task analysis, clarifying questions, generation and retries |
+| [app/retrieval.py](app/retrieval.py) | Local example selection |
+| [app/validator.py](app/validator.py) | Format checks, platform rules and Lua 5.4 syntax |
+| [data/few_shot_examples.json](data/few_shot_examples.json) | Example collection |
+| [data/localscript-openapi.yaml](data/localscript-openapi.yaml) | API contract supplied by the organizers |
+| [scripts/run_public_regression.py](scripts/run_public_regression.py) | Regression runner for the cases in [eval](eval) |
 
-## Что можно улучшить
+## Further work
 
-- расширить базу примеров под большее число кейсов;
-- добавить более формальную офлайн-оценку качества генерации;
-- подготовить C4-диаграммы и короткое демо;
-- зафиксировать замеры по времени ответа и потреблению ресурсов на целевом железе.
+I would expand the example set, check behavior on more offline cases and measure latency and memory use on the target hardware. A short demo and a C4 diagram would also make it easier to follow a request across the services.
